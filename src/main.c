@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "flame.h"
+#include "rest.h"
 
 #define CLK_CKDIVR  (*(volatile uint8_t *)0x50C6)
 #define CLK_PCKENR1 (*(volatile uint8_t *)0x50C7)
@@ -8,8 +9,10 @@
 #define PC_ODR (*(volatile uint8_t *)0x500A)
 #define PC_DDR (*(volatile uint8_t *)0x500C)
 #define PC_CR1 (*(volatile uint8_t *)0x500D)
+#define PC_CR2 (*(volatile uint8_t *)0x500E)
 
 #define PD_ODR (*(volatile uint8_t *)0x500F)
+#define PD_IDR (*(volatile uint8_t *)0x5010)
 #define PD_DDR (*(volatile uint8_t *)0x5011)
 #define PD_CR1 (*(volatile uint8_t *)0x5012)
 #define PD_CR2 (*(volatile uint8_t *)0x5013)
@@ -32,17 +35,31 @@
 
 #define PIN_TRIGGER (1u << 3)
 #define PIN_PWM     (1u << 4)
+#define PIN_POT     (1u << 2) /* PD2 / AIN2, TSSOP20 핀 10: 10 kΩ 가변 저항 */
+
+#define POT_SAMPLES       12u
+#define POT_SAMPLES_MIN   2u
+#define POT_SAMPLES_MAX   10u
 
 #define BOOT_DELAY_MS 3000u
 #define FLAME_ON_MS   12000u
 #define FLAME_OFF_MS  19000u
 #define HOLD_MS       22200u
-#define REST_MS       10000u
-#define CYCLE_MS      (22300u + REST_MS)
-
 static uint16_t cycle_ms;
+static uint16_t cycle_limit_ms;
+static uint16_t rest_tune_bucket;
 static uint16_t flame_bucket;
 static uint8_t flame_level;
+
+/* ST-Link RAM read: build 후 main.sym 의 _dbg_adc_avg / _dbg_rest_ms 주소 확인 */
+volatile uint16_t dbg_adc_raw;
+volatile uint16_t dbg_adc_avg;
+volatile uint16_t dbg_adc_min;
+volatile uint16_t dbg_adc_max;
+volatile uint16_t dbg_adc_spread;
+volatile uint16_t dbg_sample_seq;
+volatile uint16_t dbg_rest_ms;
+volatile uint16_t dbg_cycle_limit_ms;
 
 static void clock_init(void)
 {
@@ -63,14 +80,83 @@ static void trigger_release(void)
     PC_CR1 &= (uint8_t)~PIN_TRIGGER;
 }
 
+static void delay_1ms(void);
+
 static void gpio_init(void)
 {
     trigger_release();
+
+    PD_DDR &= (uint8_t)~PIN_POT;
+    PD_CR1 &= (uint8_t)~PIN_POT;
+    PD_CR2 &= (uint8_t)~PIN_POT;
 
     PD_ODR &= (uint8_t)~PIN_PWM;
     PD_DDR |= PIN_PWM;
     PD_CR1 |= PIN_PWM;
     PD_CR2 |= PIN_PWM;
+}
+
+static uint16_t rest_ms_from_pot(void)
+{
+    uint8_t highs = 0u;
+    uint8_t n;
+
+    for (n = 0u; n < POT_SAMPLES; n++) {
+        if ((PD_IDR & PIN_POT) != 0u) {
+            highs++;
+        }
+        delay_1ms();
+    }
+
+    {
+        uint16_t rest_ms;
+        uint16_t lows = (uint16_t)(POT_SAMPLES - highs);
+
+        dbg_adc_raw = highs;
+        dbg_adc_min = lows;
+        dbg_adc_max = highs;
+        dbg_adc_spread = (uint16_t)(highs - lows);
+        dbg_adc_avg = highs;
+        dbg_sample_seq++;
+
+        if (highs <= POT_SAMPLES_MIN) {
+            rest_ms = REST_MS_MIN;
+        } else if (highs >= POT_SAMPLES_MAX) {
+            rest_ms = REST_MS_MAX;
+        } else {
+            uint32_t span = (uint32_t)(REST_MS_MAX - REST_MS_MIN);
+            uint16_t step = (uint16_t)(highs - POT_SAMPLES_MIN);
+
+            rest_ms = (uint16_t)(REST_MS_MIN + (uint32_t)step * span / 8u);
+        }
+
+        dbg_rest_ms = rest_ms;
+        return rest_ms;
+    }
+}
+
+static void update_rest_limit(void)
+{
+    uint16_t rest_ms = rest_ms_from_pot();
+
+    cycle_limit_ms = (uint16_t)(ACTION_MS + rest_ms);
+    dbg_cycle_limit_ms = cycle_limit_ms;
+}
+
+static void begin_cycle(void)
+{
+    rest_tune_bucket = 0xFFFFu;
+}
+
+static void tune_rest_from_pot(void)
+{
+    uint16_t bucket = (uint16_t)(cycle_ms / 1000u);
+
+    if (bucket == rest_tune_bucket) {
+        return;
+    }
+    rest_tune_bucket = bucket;
+    update_rest_limit();
 }
 
 static void pwm_init(void)
@@ -154,14 +240,19 @@ void main(void)
     pwm_init();
     delay_ms(BOOT_DELAY_MS);
     cycle_ms = 0;
+    update_rest_limit();
+    begin_cycle();
     apply_show();
     iwdg_init();
 
     for (;;) {
         delay_1ms();
         cycle_ms++;
-        if (cycle_ms >= CYCLE_MS) {
-            cycle_ms = (uint16_t)(cycle_ms - CYCLE_MS);
+        if (cycle_ms >= cycle_limit_ms) {
+            cycle_ms = (uint16_t)(cycle_ms - cycle_limit_ms);
+            begin_cycle();
+        } else {
+            tune_rest_from_pot();
         }
         apply_show();
         IWDG_KR = 0xAA;

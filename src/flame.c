@@ -12,8 +12,8 @@ uint8_t flame_duty(uint16_t flame_ms)
     uint16_t n = (uint16_t)(flame_ms / 10u);
     uint16_t phase_slow = (uint16_t)(n * 1638u);
     uint16_t phase_fast = (uint16_t)(n * 8520u);
-    int16_t slow = (int16_t)((int16_t)sine_table[phase_slow >> 10] * 70 / 127);
-    int16_t fast = (int16_t)((int16_t)sine_table[phase_fast >> 10] * 25 / 127);
+    int16_t slow = (int16_t)((int16_t)sine_table[phase_slow >> 10] * 82 / 127);
+    int16_t fast = (int16_t)((int16_t)sine_table[phase_fast >> 10] * 32 / 127);
     int8_t wander = 0;
     uint16_t lfsr = 0xACE1u;
     uint16_t steps = (uint16_t)(n / 4u);
@@ -23,18 +23,18 @@ uint8_t flame_duty(uint16_t flame_ms)
     for (i = 0; i < steps; i++) {
         uint8_t bit = (uint8_t)((lfsr ^ (lfsr >> 2) ^ (lfsr >> 3) ^ (lfsr >> 5)) & 1u);
         lfsr = (uint16_t)((lfsr >> 1) | ((uint16_t)bit << 15));
-        wander = (int8_t)(wander + (bit ? 8 : -8));
-        if (wander > 40) {
-            wander = 40;
+        wander = (int8_t)(wander + (bit ? 9 : -9));
+        if (wander > 48) {
+            wander = 48;
         }
-        if (wander < -40) {
-            wander = -40;
+        if (wander < -48) {
+            wander = -48;
         }
     }
 
-    duty = (int16_t)(150 + slow + fast + wander);
-    if (duty < 60) {
-        duty = 60;
+    duty = (int16_t)(172 + slow + fast + wander);
+    if (duty < 75) {
+        duty = 75;
     }
     if (duty > 255) {
         duty = 255;

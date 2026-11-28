@@ -16,16 +16,16 @@ static void expect_n(unsigned n, unsigned want)
 
 int main(void)
 {
-    expect_n(0, 150);
-    expect_n(1, 173);
-    expect_n(4, 179);
-    expect_n(10, 243);
-    expect_n(20, 119);
-    expect_n(28, 60);
-    expect_n(40, 151);
-    expect_n(80, 143);
-    expect_n(150, 81);
-    expect_n(299, 120);
+    expect_n(0, 172);
+    expect_n(1, 201);
+    expect_n(4, 205);
+    expect_n(10, 255);
+    expect_n(20, 135);
+    expect_n(28, 75);
+    expect_n(40, 176);
+    expect_n(80, 167);
+    expect_n(150, 88);
+    expect_n(299, 134);
 
     if (flame_duty(10) != flame_duty(19)) {
         printf("same 10ms bucket changed duty\n");

@@ -24,7 +24,18 @@ CC := $(TCC)
 endif
 endif
 
-.PHONY: all test clean
+ifeq ($(OS),Windows_NT)
+USERHOME := $(subst \,/,$(USERPROFILE))
+else
+USERHOME := $(HOME)
+endif
+
+STM8FLASH ?= $(USERHOME)/.platformio/packages/tool-stm8flash/stm8flash$(EXE)
+STM8FLASH_PROG := stlinkv2
+STM8_PART := stm8s103f3
+IHX := $(BUILD)/godzilla.ihx
+
+.PHONY: all test test-rest flash clean
 
 all: $(BUILD)/godzilla.ihx
 
@@ -37,14 +48,27 @@ $(BUILD)/main.rel: src/main.c src/flame.h | $(BUILD)
 $(BUILD)/flame.rel: src/flame.c src/flame.h | $(BUILD)
 	"$(SDCC)" $(SDCCFLAGS) -c -o $@ src/flame.c
 
-$(BUILD)/godzilla.ihx: $(BUILD)/main.rel $(BUILD)/flame.rel
-	"$(SDCC)" $(LINKFLAGS) -o $@ $(BUILD)/main.rel $(BUILD)/flame.rel
+$(BUILD)/rest.rel: src/rest.c src/rest.h | $(BUILD)
+	"$(SDCC)" $(SDCCFLAGS) -c -o $@ src/rest.c
+
+$(BUILD)/godzilla.ihx: $(BUILD)/main.rel $(BUILD)/flame.rel $(BUILD)/rest.rel
+	"$(SDCC)" $(LINKFLAGS) -o $@ $(BUILD)/main.rel $(BUILD)/flame.rel $(BUILD)/rest.rel
+
+flash: $(IHX)
+	"$(STM8FLASH)" -c $(STM8FLASH_PROG) -p $(STM8_PART) -w $(IHX)
+	"$(STM8FLASH)" -c $(STM8FLASH_PROG) -p $(STM8_PART) -v $(IHX)
 
 test: $(BUILD)/test_flame$(EXE)
 	$(BUILD)/test_flame$(EXE)
 
+test-rest: $(BUILD)/test_rest$(EXE)
+	$(BUILD)/test_rest$(EXE)
+
 $(BUILD)/test_flame$(EXE): test/test_flame.c src/flame.c src/flame.h | $(BUILD)
 	"$(CC)" $(CFLAGS) -o $@ test/test_flame.c src/flame.c
+
+$(BUILD)/test_rest$(EXE): test/test_rest.c src/rest.c src/rest.h | $(BUILD)
+	"$(CC)" $(CFLAGS) -o $@ test/test_rest.c src/rest.c
 
 clean:
 	rm -rf $(BUILD)
