@@ -36,6 +36,7 @@ uint8_t flame_duty(uint16_t flame_ms)
     if (duty < 75) {
         duty = 75;
     }
+    duty = (int16_t)(duty * 11 / 10);
     if (duty > 255) {
         duty = 255;
     }

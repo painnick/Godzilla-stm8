@@ -42,11 +42,12 @@
 #define POT_SAMPLES_MAX   10u
 
 #define BOOT_DELAY_MS 3000u
-#define FLAME_ON_MS   12000u
-#define FLAME_OFF_MS  19000u
+#define FLAME_ON_MS   11200u
+#define FLAME_OFF_MS  17400u
 #define HOLD_MS       22200u
-static uint16_t cycle_ms;
-static uint16_t cycle_limit_ms;
+/* 22.3s + 60s는 65535ms를 넘는다. 16비트로 자르면 한계가 22.2초보다 작아져 K1이 계속 눌린 채라 다음 재생이 없다. */
+static uint32_t cycle_ms;
+static uint32_t cycle_limit_ms;
 static uint16_t rest_tune_bucket;
 static uint16_t flame_bucket;
 static uint8_t flame_level;
@@ -59,7 +60,7 @@ volatile uint16_t dbg_adc_max;
 volatile uint16_t dbg_adc_spread;
 volatile uint16_t dbg_sample_seq;
 volatile uint16_t dbg_rest_ms;
-volatile uint16_t dbg_cycle_limit_ms;
+volatile uint32_t dbg_cycle_limit_ms;
 
 static void clock_init(void)
 {
@@ -139,7 +140,7 @@ static void update_rest_limit(void)
 {
     uint16_t rest_ms = rest_ms_from_pot();
 
-    cycle_limit_ms = (uint16_t)(ACTION_MS + rest_ms);
+    cycle_limit_ms = (uint32_t)ACTION_MS + (uint32_t)rest_ms;
     dbg_cycle_limit_ms = cycle_limit_ms;
 }
 
@@ -249,7 +250,9 @@ void main(void)
         delay_1ms();
         cycle_ms++;
         if (cycle_ms >= cycle_limit_ms) {
-            cycle_ms = (uint16_t)(cycle_ms - cycle_limit_ms);
+            while (cycle_ms >= cycle_limit_ms) {
+                cycle_ms -= cycle_limit_ms;
+            }
             begin_cycle();
         } else {
             tune_rest_from_pot();

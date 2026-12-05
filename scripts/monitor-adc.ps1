@@ -45,6 +45,11 @@ function U16($b, $o) {
     $b[$o] -bor ($b[$o + 1] -shl 8)
 }
 
+function U32($b, $o) {
+    if ($o + 3 -ge $b.Length) { return 0 }
+    $b[$o] -bor ($b[$o + 1] -shl 8) -bor ($b[$o + 2] -shl 16) -bor ($b[$o + 3] -shl 24)
+}
+
 $rows = @()
 Write-Output "PD2 ADC ($Samples x ${IntervalMs}ms). 4.2V expect raw~859. Offsets: raw@0x$($OFF.Raw.ToString('X'))"
 Write-Output "SWIM read halts MCU — 보드 전원 ON, 쉬는 구간에 가깝게 실행."
@@ -57,7 +62,7 @@ for ($i = 1; $i -le $Samples; $i++) {
         break
     }
 
-    $cMs = U16 $b $OFF.Cycle
+    $cMs = U32 $b $OFF.Cycle
     $raw = U16 $b $OFF.Raw
     $spr = U16 $b $OFF.Spread
     $min = U16 $b $OFF.Min

@@ -12,12 +12,13 @@ function Get-SymAddr([string]$name) {
     throw "No symbol $name"
 }
 
-$need = (Get-SymAddr "dbg_cycle_limit_ms") + 2
+$need = (Get-SymAddr "dbg_cycle_limit_ms") + 4
 $ram = Join-Path $env:TEMP "stm8-dbg.bin"
 & $flash -c stlinkv2 -p stm8s103f3 -s ram -b $need -r $ram | Out-Null
 $b = [System.IO.File]::ReadAllBytes($ram)
 
 function U16($o) { $b[$o] -bor ($b[$o + 1] -shl 8) }
+function U32($o) { $b[$o] -bor ($b[$o + 1] -shl 8) -bor ($b[$o + 2] -shl 16) -bor ($b[$o + 3] -shl 24) }
 
 $raw = U16 (Get-SymAddr "dbg_adc_raw")
 $rest = U16 (Get-SymAddr "dbg_rest_ms")
@@ -27,4 +28,4 @@ $vmin = U16 (Get-SymAddr "dbg_adc_min")
 $vmax = U16 (Get-SymAddr "dbg_adc_max")
 $vPin = [math]::Round($raw * 5.0 / 1023.0, 3)
 
-Write-Output "cycle_ms=$(U16 (Get-SymAddr 'cycle_ms')) seq=$seq raw=$raw (~${vPin}V) spread=$spr [$vmin-$vmax] rest_ms=$rest"
+Write-Output "cycle_ms=$(U32 (Get-SymAddr 'cycle_ms')) seq=$seq raw=$raw (~${vPin}V) spread=$spr [$vmin-$vmax] rest_ms=$rest"
