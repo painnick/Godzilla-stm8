@@ -51,8 +51,11 @@ $(BUILD)/flame.rel: src/flame.c src/flame.h | $(BUILD)
 $(BUILD)/rest.rel: src/rest.c src/rest.h | $(BUILD)
 	"$(SDCC)" $(SDCCFLAGS) -c -o $@ src/rest.c
 
-$(BUILD)/godzilla.ihx: $(BUILD)/main.rel $(BUILD)/flame.rel $(BUILD)/rest.rel
-	"$(SDCC)" $(LINKFLAGS) -o $@ $(BUILD)/main.rel $(BUILD)/flame.rel $(BUILD)/rest.rel
+$(BUILD)/brightness.rel: src/brightness.c src/brightness.h | $(BUILD)
+	"$(SDCC)" $(SDCCFLAGS) -c -o $@ src/brightness.c
+
+$(BUILD)/godzilla.ihx: $(BUILD)/main.rel $(BUILD)/flame.rel $(BUILD)/rest.rel $(BUILD)/brightness.rel
+	"$(SDCC)" $(LINKFLAGS) -o $@ $(BUILD)/main.rel $(BUILD)/flame.rel $(BUILD)/rest.rel $(BUILD)/brightness.rel
 
 flash: $(IHX)
 	"$(STM8FLASH)" -c $(STM8FLASH_PROG) -p $(STM8_PART) -w $(IHX)

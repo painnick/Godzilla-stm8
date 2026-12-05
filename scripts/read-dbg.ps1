@@ -12,7 +12,7 @@ function Get-SymAddr([string]$name) {
     throw "No symbol $name"
 }
 
-$need = (Get-SymAddr "dbg_cycle_limit_ms") + 4
+$need = (Get-SymAddr "dbg_bright_scale") + 2
 $ram = Join-Path $env:TEMP "stm8-dbg.bin"
 & $flash -c stlinkv2 -p stm8s103f3 -s ram -b $need -r $ram | Out-Null
 $b = [System.IO.File]::ReadAllBytes($ram)
@@ -26,6 +26,8 @@ $seq = U16 (Get-SymAddr "dbg_sample_seq")
 $spr = U16 (Get-SymAddr "dbg_adc_spread")
 $vmin = U16 (Get-SymAddr "dbg_adc_min")
 $vmax = U16 (Get-SymAddr "dbg_adc_max")
-$vPin = [math]::Round($raw * 5.0 / 1023.0, 3)
+$brightRaw = U16 (Get-SymAddr "dbg_bright_adc")
+$bright = $b[(Get-SymAddr "dbg_bright_scale")]
+$brightV = [math]::Round($brightRaw * 5.0 / 1023.0, 3)
 
-Write-Output "cycle_ms=$(U32 (Get-SymAddr 'cycle_ms')) seq=$seq raw=$raw (~${vPin}V) spread=$spr [$vmin-$vmax] rest_ms=$rest"
+Write-Output "cycle_ms=$(U32 (Get-SymAddr 'cycle_ms')) seq=$seq rest_pd2_highs=$raw rest_ms=$rest bright_adc=$brightRaw (~${brightV}V) scale=$bright/255 spread=$spr [$vmin-$vmax]"

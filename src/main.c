@@ -1,5 +1,6 @@
 #include <stdint.h>
 
+#include "brightness.h"
 #include "flame.h"
 #include "rest.h"
 
@@ -33,24 +34,27 @@
 #define IWDG_RLR (*(volatile uint8_t *)0x50E2)
 #define IWDG_SR (*(volatile uint8_t *)0x50E3)
 
-#define PIN_TRIGGER (1u << 3)
-#define PIN_PWM     (1u << 4)
-#define PIN_POT     (1u << 2) /* PD2 / AIN2, TSSOP20 핀 10: 10 kΩ 가변 저항 */
+#define PIN_TRIGGER  (1u << 3)
+#define PIN_PWM      (1u << 4)
+#define PIN_POT      (1u << 2) /* PD2, TSSOP20 핀 10: 휴식 시간 (디지털 샘플) */
+#define PIN_BRIGHT   (1u << 4) /* PC4 / AIN2, TSSOP20 핀 14: LED 밝기 */
 
 #define POT_SAMPLES       12u
 #define POT_SAMPLES_MIN   2u
 #define POT_SAMPLES_MAX   10u
 
 #define BOOT_DELAY_MS 3000u
-#define FLAME_ON_MS   11200u
-#define FLAME_OFF_MS  17400u
+#define FLAME_ON_MS   10200u
+#define FLAME_OFF_MS  16400u
 #define HOLD_MS       22200u
 /* 22.3s + 60s는 65535ms를 넘는다. 16비트로 자르면 한계가 22.2초보다 작아져 K1이 계속 눌린 채라 다음 재생이 없다. */
 static uint32_t cycle_ms;
 static uint32_t cycle_limit_ms;
 static uint16_t rest_tune_bucket;
 static uint16_t flame_bucket;
+static uint16_t bright_tune_bucket;
 static uint8_t flame_level;
+static uint8_t bright_scale;
 
 /* ST-Link RAM read: build 후 main.sym 의 _dbg_adc_avg / _dbg_rest_ms 주소 확인 */
 volatile uint16_t dbg_adc_raw;
@@ -61,11 +65,15 @@ volatile uint16_t dbg_adc_spread;
 volatile uint16_t dbg_sample_seq;
 volatile uint16_t dbg_rest_ms;
 volatile uint32_t dbg_cycle_limit_ms;
+volatile uint16_t dbg_bright_adc;
+volatile uint16_t dbg_bright_spread;
+volatile uint8_t dbg_bright_valid;
+volatile uint8_t dbg_bright_scale;
 
 static void clock_init(void)
 {
     CLK_CKDIVR = 0x00;
-    CLK_PCKENR1 |= (1u << 5);
+    CLK_PCKENR1 |= (1u << 5) | (1u << 0);
 }
 
 static void trigger_press(void)
@@ -86,6 +94,10 @@ static void delay_1ms(void);
 static void gpio_init(void)
 {
     trigger_release();
+
+    PC_DDR &= (uint8_t)~PIN_BRIGHT;
+    PC_CR1 &= (uint8_t)~PIN_BRIGHT;
+    PC_CR2 &= (uint8_t)~PIN_BRIGHT;
 
     PD_DDR &= (uint8_t)~PIN_POT;
     PD_CR1 &= (uint8_t)~PIN_POT;
@@ -160,6 +172,35 @@ static void tune_rest_from_pot(void)
     update_rest_limit();
 }
 
+static void update_brightness_scale(void)
+{
+    uint16_t spread = 0u;
+    uint8_t valid = 0u;
+    uint16_t raw = brightness_adc_read_avg(&spread, &valid);
+    uint8_t scale = brightness_scale_from_adc(raw);
+
+    dbg_bright_adc = raw;
+    dbg_bright_spread = spread;
+    dbg_bright_valid = valid;
+    dbg_bright_scale = scale;
+
+    if (valid < BRIGHT_ADC_MIN_VALID) {
+        return;
+    }
+    bright_scale = scale;
+}
+
+static void tune_brightness_from_adc(void)
+{
+    uint16_t bucket = (uint16_t)(cycle_ms / 50u);
+
+    if (bucket == bright_tune_bucket) {
+        return;
+    }
+    bright_tune_bucket = bucket;
+    update_brightness_scale();
+}
+
 static void pwm_init(void)
 {
     TIM2_PSCR = 6;
@@ -225,7 +266,7 @@ static void apply_show(void)
             flame_level = flame_duty(flame_ms);
             flame_bucket = bucket;
         }
-        duty = flame_level;
+        duty = (uint8_t)((uint16_t)flame_level * (uint16_t)bright_scale / 255u);
     } else {
         flame_bucket = 0xFFFFu;
     }
@@ -238,9 +279,13 @@ void main(void)
 {
     clock_init();
     gpio_init();
+    brightness_adc_init();
     pwm_init();
     delay_ms(BOOT_DELAY_MS);
     cycle_ms = 0;
+    bright_scale = 0u;
+    bright_tune_bucket = 0xFFFFu;
+    update_brightness_scale();
     update_rest_limit();
     begin_cycle();
     apply_show();
@@ -258,6 +303,7 @@ void main(void)
             tune_rest_from_pot();
         }
         apply_show();
+        tune_brightness_from_adc();
         IWDG_KR = 0xAA;
     }
 }
