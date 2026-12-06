@@ -3,79 +3,127 @@
 #define ADC_CSR  (*(volatile uint8_t *)0x5400)
 #define ADC_CR1  (*(volatile uint8_t *)0x5401)
 #define ADC_CR2  (*(volatile uint8_t *)0x5402)
+#define ADC_CR3  (*(volatile uint8_t *)0x5403)
 #define ADC_DRH  (*(volatile uint8_t *)0x5404)
 #define ADC_DRL  (*(volatile uint8_t *)0x5405)
+#define ADC_TDRH (*(volatile uint8_t *)0x5406)
 #define ADC_TDRL (*(volatile uint8_t *)0x5407)
 
-#define ADC_AVG_SAMPLES 6u
+#define CLK_PCKENR1 (*(volatile uint8_t *)0x50C7)
+#define CLK_PCKENR2 (*(volatile uint8_t *)0x50CA)
 
-/* TSSOP20 pin 14 PC4 = AIN2 */
-#define ADC_CH_PC4 2u
+#define ADC_CSR_EOC  0x80u
+#define ADC_AVG_SAMPLES 8u
+#define ADC_WARMUP_DISCARD 8u
+
+/* SPSEL=111 → /18, single conversion (CONT=0) */
+#define ADC_CR1_POWER (BRIGHT_ADC_CR1_SPSEL | 0x01u)
+
+extern volatile uint8_t dbg_bright_fail;
+volatile uint8_t dbg_adc_drh;
+volatile uint8_t dbg_adc_drl;
 
 static void adc_spin_gap(void)
 {
-    uint8_t n = 20u;
+    volatile uint16_t n = 200u;
 
     while (n != 0u) {
         n--;
     }
 }
 
-void brightness_adc_init(void)
+static void adc_adon_settle(void)
 {
-    uint8_t n;
+    volatile uint16_t spins = 12000u;
 
-    ADC_TDRL = (uint8_t)(1u << ADC_CH_PC4);
-    ADC_CR1 = 0x00u;
-    ADC_CR2 = 0x08u;
-
-    for (n = 0u; n < 4u; n++) {
-        uint16_t spins = 20000u;
-        uint8_t drl;
-        uint8_t drh;
-
-        (void)ADC_DRL;
-        (void)ADC_DRH;
-        ADC_CSR = (uint8_t)ADC_CH_PC4;
-        ADC_CR1 |= 0x01u;
-        while ((ADC_CSR & 0x80u) == 0u && spins != 0u) {
-            spins--;
-        }
-        drl = ADC_DRL;
-        drh = ADC_DRH;
-        (void)drl;
-        (void)drh;
-        ADC_CSR &= (uint8_t)~0x80u;
+    while (spins != 0u) {
+        spins--;
     }
 }
 
-static uint8_t adc_read_raw(uint16_t *out)
+static uint16_t adc_convert_channel(uint8_t ch, uint8_t *ok_out)
 {
-    uint16_t spins = 40000u;
+    volatile uint16_t spins = 50000u;
+    uint8_t drl;
+    uint8_t drh;
+    uint8_t ok = 0u;
 
-    (void)ADC_DRL;
-    (void)ADC_DRH;
+    /* 이전 EOC 클리어 */
+    if ((ADC_CSR & ADC_CSR_EOC) != 0u) {
+        (void)ADC_DRL;
+        (void)ADC_DRH;
+    }
 
-    ADC_CSR = (uint8_t)ADC_CH_PC4;
-    ADC_CR1 |= 0x01u;
+    ADC_CSR = (uint8_t)(ch & 0x0Fu);
+    adc_spin_gap();
+    ADC_CR1 |= 0x01u; /* 이미 ADON이면 변환 시작 */
 
-    while ((ADC_CSR & 0x80u) == 0u && spins != 0u) {
+    while (spins != 0u) {
+        if ((ADC_CSR & ADC_CSR_EOC) != 0u) {
+            ok = 1u;
+            break;
+        }
         spins--;
     }
 
-    if (spins == 0u) {
-        return 0u;
+    drl = ADC_DRL;
+    drh = ADC_DRH;
+    dbg_adc_drl = drl;
+    dbg_adc_drh = drh;
+
+    if (ok == 0u) {
+        dbg_bright_fail++;
+    }
+    if (ok_out != 0) {
+        *ok_out = ok;
     }
 
-    {
-        uint8_t drl = ADC_DRL;
-        uint8_t drh = ADC_DRH;
+    adc_spin_gap();
 
-        ADC_CSR &= (uint8_t)~0x80u;
-        *out = (uint16_t)((((uint16_t)(drh & 0x03u)) << 8) | drl);
-        adc_spin_gap();
-        return 1u;
+#if BRIGHT_ADC_LEFT_ALIGN
+    /* left: 10비트는 DRH:DRL의 상위 — (DRH<<2)|(DRL>>6) */
+    return (uint16_t)((((uint16_t)drh) << 2) | ((uint16_t)drl >> 6));
+#else
+    /* right: (DRH[1:0]<<8)|DRL */
+    return (uint16_t)((((uint16_t)(drh & 0x03u)) << 8) | (uint16_t)drl);
+#endif
+}
+
+void brightness_adc_init(void)
+{
+    uint8_t n;
+    uint8_t ok;
+
+    CLK_PCKENR1 |= (1u << 5);
+    CLK_PCKENR2 |= (1u << 3);
+
+    ADC_CR1 = 0x00u;
+#if BRIGHT_ADC_LEFT_ALIGN
+    ADC_CR2 = 0x00u;
+#else
+    ADC_CR2 = 0x08u;
+#endif
+    ADC_CR3 = 0x00u;
+    ADC_TDRL = (uint8_t)((1u << 2) | (1u << 3));
+    ADC_TDRH = 0x00u;
+
+    ADC_CSR = BRIGHT_ADC_CH;
+    ADC_CR1 = ADC_CR1_POWER;
+    adc_adon_settle();
+
+    for (n = 0u; n < ADC_WARMUP_DISCARD; n++) {
+        (void)adc_convert_channel(BRIGHT_ADC_CH, &ok);
     }
+}
+
+uint16_t brightness_adc_read_once(uint8_t *ok_out)
+{
+    return adc_convert_channel(BRIGHT_ADC_CH, ok_out);
+}
+
+uint16_t brightness_adc_read_channel(uint8_t ch, uint8_t *ok_out)
+{
+    return adc_convert_channel(ch, ok_out);
 }
 
 uint16_t brightness_adc_read_avg(uint16_t *spread_out, uint8_t *valid_out)
@@ -88,8 +136,10 @@ uint16_t brightness_adc_read_avg(uint16_t *spread_out, uint8_t *valid_out)
 
     for (n = 0u; n < ADC_AVG_SAMPLES; n++) {
         uint16_t sample;
+        uint8_t ok = 0u;
 
-        if (adc_read_raw(&sample) == 0u) {
+        sample = adc_convert_channel(BRIGHT_ADC_CH, &ok);
+        if (ok == 0u) {
             continue;
         }
 
@@ -104,36 +154,46 @@ uint16_t brightness_adc_read_avg(uint16_t *spread_out, uint8_t *valid_out)
     }
 
     if (spread_out != 0) {
-        if (valid == 0u) {
-            *spread_out = 0u;
-        } else {
-            *spread_out = (uint16_t)(maxv - minv);
-        }
+        *spread_out = (valid == 0u) ? 0u : (uint16_t)(maxv - minv);
     }
     if (valid_out != 0) {
         *valid_out = valid;
     }
-
     if (valid == 0u) {
         return 0u;
     }
     return (uint16_t)(sum / (uint32_t)valid);
 }
 
+uint16_t brightness_adc_clamp_4v(uint16_t raw)
+{
+    if (raw > BRIGHT_ADC_CLAMP_4V) {
+        return BRIGHT_ADC_CLAMP_4V;
+    }
+    return raw;
+}
+
 uint8_t brightness_scale_from_adc(uint16_t raw)
 {
-    uint32_t t;
-    uint32_t t2;
-    uint32_t t3;
-    uint32_t t4;
+    uint16_t level = brightness_adc_clamp_4v(raw);
 
-    if (raw >= BRIGHT_ADC_FULL) {
+#if BRIGHT_ADC_INVERT
+    if (level >= BRIGHT_ADC_FULL) {
+        level = 0u;
+    } else {
+        level = (uint16_t)(BRIGHT_ADC_FULL - level);
+    }
+#endif
+
+    if (level <= BRIGHT_ADC_FLOOR) {
+        return 0u;
+    }
+    if (level >= BRIGHT_ADC_FULL) {
         return 255u;
     }
+    {
+        uint32_t span = (uint32_t)(BRIGHT_ADC_FULL - BRIGHT_ADC_FLOOR);
 
-    t = ((uint32_t)raw * 255u) / (uint32_t)BRIGHT_ADC_FULL;
-    t2 = (t * t) / 255u;
-    t3 = (t2 * t) / 255u;
-    t4 = (t3 * t) / 255u;
-    return (uint8_t)((t4 * t) / 255u);
+        return (uint8_t)(((uint32_t)(level - BRIGHT_ADC_FLOOR) * 255u) / span);
+    }
 }

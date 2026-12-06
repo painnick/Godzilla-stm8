@@ -7,7 +7,8 @@
 #define REST_MS_MIN    10000u
 #define REST_MS_MAX    60000u
 #define ACTION_MS      22300u
-#define POT_TOP_MV     5000u
+/* 포텐 유효 상한 4V — 밝기 ADC와 동일 클램프(≈818 @ Vref 5V)를 풀스케일로 취급 */
+#define POT_TOP_MV     4000u
 #define ADC_VREF_MV    5000u
 
 uint16_t rest_adc_scaled(uint16_t raw);

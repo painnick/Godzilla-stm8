@@ -6,8 +6,11 @@
 
 #define CLK_CKDIVR  (*(volatile uint8_t *)0x50C6)
 #define CLK_PCKENR1 (*(volatile uint8_t *)0x50C7)
+/* STM8S103: PCKENR2 is 0x50CA (0x50C8 is CLK_CSSR — do not use) */
+#define CLK_PCKENR2 (*(volatile uint8_t *)0x50CA)
 
 #define PC_ODR (*(volatile uint8_t *)0x500A)
+#define PC_IDR (*(volatile uint8_t *)0x500B)
 #define PC_DDR (*(volatile uint8_t *)0x500C)
 #define PC_CR1 (*(volatile uint8_t *)0x500D)
 #define PC_CR2 (*(volatile uint8_t *)0x500E)
@@ -34,19 +37,20 @@
 #define IWDG_RLR (*(volatile uint8_t *)0x50E2)
 #define IWDG_SR (*(volatile uint8_t *)0x50E3)
 
-#define PIN_TRIGGER  (1u << 3)
+#define PIN_TRIGGER  (1u << 3) /* PC3, TSSOP20 핀 13: K1 트리거 */
 #define PIN_PWM      (1u << 4)
-#define PIN_POT      (1u << 2) /* PD2, TSSOP20 핀 10: 휴식 시간 (디지털 샘플) */
-#define PIN_BRIGHT   (1u << 4) /* PC4 / AIN2, TSSOP20 핀 14: LED 밝기 */
+#define PIN_POT      (1u << 2) /* PD2 / AIN3, TSSOP20 핀 19: 휴식 ADC */
+#define PIN_BRIGHT   (1u << 4) /* PC4 / AIN2, TSSOP20 핀 14: 밝기 ADC */
 
-#define POT_SAMPLES       12u
-#define POT_SAMPLES_MIN   2u
-#define POT_SAMPLES_MAX   10u
+#define REST_ADC_SAMPLES  8u
 
 #define BOOT_DELAY_MS 3000u
 #define FLAME_ON_MS   10200u
-#define FLAME_OFF_MS  16400u
+#define FLAME_OFF_MS  15400u
 #define HOLD_MS       22200u
+
+/* ARR=255 → 주기 256. 듀티/256 × 5V가 피크; 최대를 4V에 맞춤 → 255×4/5 */
+#define PWM_DUTY_MAX  ((uint8_t)((255u * 4u) / 5u))
 /* 22.3s + 60s는 65535ms를 넘는다. 16비트로 자르면 한계가 22.2초보다 작아져 K1이 계속 눌린 채라 다음 재생이 없다. */
 static uint32_t cycle_ms;
 static uint32_t cycle_limit_ms;
@@ -55,6 +59,8 @@ static uint16_t flame_bucket;
 static uint16_t bright_tune_bucket;
 static uint8_t flame_level;
 static uint8_t bright_scale;
+static uint16_t bright_raw_smooth;
+static uint8_t bright_ema_seeded;
 
 /* ST-Link RAM read: build 후 main.sym 의 _dbg_adc_avg / _dbg_rest_ms 주소 확인 */
 volatile uint16_t dbg_adc_raw;
@@ -68,12 +74,18 @@ volatile uint32_t dbg_cycle_limit_ms;
 volatile uint16_t dbg_bright_adc;
 volatile uint16_t dbg_bright_spread;
 volatile uint8_t dbg_bright_valid;
+volatile uint8_t dbg_bright_fail;
 volatile uint8_t dbg_bright_scale;
+volatile uint8_t dbg_bright_ch;
+extern volatile uint8_t dbg_adc_drh;
+extern volatile uint8_t dbg_adc_drl;
+static uint16_t bright_raw_live;
 
 static void clock_init(void)
 {
     CLK_CKDIVR = 0x00;
     CLK_PCKENR1 |= (1u << 5) | (1u << 0);
+    CLK_PCKENR2 |= (1u << 3); /* ADC1 */
 }
 
 static void trigger_press(void)
@@ -95,6 +107,11 @@ static void gpio_init(void)
 {
     trigger_release();
 
+    /* PC3: K1 오픈드레인. 풀업 금지 */
+    PC_DDR &= (uint8_t)~PIN_TRIGGER;
+    PC_CR1 &= (uint8_t)~PIN_TRIGGER;
+    PC_CR2 &= (uint8_t)~PIN_TRIGGER;
+
     PC_DDR &= (uint8_t)~PIN_BRIGHT;
     PC_CR1 &= (uint8_t)~PIN_BRIGHT;
     PC_CR2 &= (uint8_t)~PIN_BRIGHT;
@@ -109,43 +126,53 @@ static void gpio_init(void)
     PD_CR2 |= PIN_PWM;
 }
 
+/* PD2/AIN3: 밝기와 동일 ADC 드라이버 + 4V 클램프 → 10~60초 */
 static uint16_t rest_ms_from_pot(void)
 {
-    uint8_t highs = 0u;
+    uint32_t sum = 0u;
+    uint16_t minv = 0xFFFFu;
+    uint16_t maxv = 0u;
+    uint8_t ok_n = 0u;
     uint8_t n;
+    uint16_t raw;
+    uint16_t rest_ms;
 
-    for (n = 0u; n < POT_SAMPLES; n++) {
-        if ((PD_IDR & PIN_POT) != 0u) {
-            highs++;
+    for (n = 0u; n < REST_ADC_SAMPLES; n++) {
+        uint8_t ok = 0u;
+        uint16_t sample = brightness_adc_read_channel(BRIGHT_ADC_CH_PD2, &ok);
+
+        if (ok == 0u) {
+            continue;
         }
-        delay_1ms();
+        ok_n++;
+        sum += sample;
+        if (sample < minv) {
+            minv = sample;
+        }
+        if (sample > maxv) {
+            maxv = sample;
+        }
     }
 
-    {
-        uint16_t rest_ms;
-        uint16_t lows = (uint16_t)(POT_SAMPLES - highs);
-
-        dbg_adc_raw = highs;
-        dbg_adc_min = lows;
-        dbg_adc_max = highs;
-        dbg_adc_spread = (uint16_t)(highs - lows);
-        dbg_adc_avg = highs;
-        dbg_sample_seq++;
-
-        if (highs <= POT_SAMPLES_MIN) {
-            rest_ms = REST_MS_MIN;
-        } else if (highs >= POT_SAMPLES_MAX) {
-            rest_ms = REST_MS_MAX;
-        } else {
-            uint32_t span = (uint32_t)(REST_MS_MAX - REST_MS_MIN);
-            uint16_t step = (uint16_t)(highs - POT_SAMPLES_MIN);
-
-            rest_ms = (uint16_t)(REST_MS_MIN + (uint32_t)step * span / 8u);
-        }
-
-        dbg_rest_ms = rest_ms;
-        return rest_ms;
+    if (ok_n == 0u) {
+        raw = 0u;
+        minv = 0u;
+        maxv = 0u;
+    } else {
+        raw = (uint16_t)(sum / (uint32_t)ok_n);
     }
+
+    dbg_adc_raw = raw;
+    raw = brightness_adc_clamp_4v(raw);
+    dbg_adc_avg = raw;
+    dbg_adc_min = (ok_n == 0u) ? 0u : brightness_adc_clamp_4v(minv);
+    dbg_adc_max = (ok_n == 0u) ? 0u : brightness_adc_clamp_4v(maxv);
+    dbg_adc_spread = (uint16_t)(dbg_adc_max - dbg_adc_min);
+    dbg_sample_seq++;
+
+    rest_ms = rest_ms_from_adc_avg(rest_adc_scaled(raw));
+    dbg_rest_ms = rest_ms;
+    return rest_ms;
 }
 
 static void update_rest_limit(void)
@@ -172,27 +199,52 @@ static void tune_rest_from_pot(void)
     update_rest_limit();
 }
 
+/* 밝기 = PC4/AIN2. 선형(+선택 반전) + EMA 15:1. 고ADC 스냅으로 즉시 최대 되는 것 방지 */
 static void update_brightness_scale(void)
 {
     uint16_t spread = 0u;
     uint8_t valid = 0u;
     uint16_t raw = brightness_adc_read_avg(&spread, &valid);
-    uint8_t scale = brightness_scale_from_adc(raw);
+    uint8_t scale;
 
-    dbg_bright_adc = raw;
-    dbg_bright_spread = spread;
+    dbg_bright_ch = BRIGHT_ADC_CH;
     dbg_bright_valid = valid;
-    dbg_bright_scale = scale;
+    dbg_bright_spread = spread;
+    dbg_sample_seq++;
+    (void)dbg_bright_fail;
 
     if (valid < BRIGHT_ADC_MIN_VALID) {
         return;
     }
-    bright_scale = scale;
+
+    /* 4V 초과분 버림 — PWM/스케일 입력을 4V ADC 카운트에 고정 */
+    raw = brightness_adc_clamp_4v(raw);
+    dbg_bright_adc = raw;
+
+    if (bright_ema_seeded == 0u) {
+        /* 시드는 raw만 — bright_scale은 0에서 EMA로만 올라가게 (즉시 최대 금지) */
+        bright_raw_smooth = raw;
+        bright_ema_seeded = 1u;
+    } else {
+        bright_raw_smooth = (uint16_t)(((uint32_t)bright_raw_smooth * 15u + (uint32_t)raw) / 16u);
+    }
+    bright_raw_live = bright_raw_smooth;
+    dbg_bright_adc = bright_raw_smooth;
+
+    scale = brightness_scale_from_adc(bright_raw_smooth);
+    dbg_bright_scale = scale;
+
+    if (scale == 0u) {
+        bright_scale = 0u;
+        return;
+    }
+    bright_scale = (uint8_t)(((uint16_t)bright_scale * 15u + (uint16_t)scale) / 16u);
 }
 
 static void tune_brightness_from_adc(void)
 {
-    uint16_t bucket = (uint16_t)(cycle_ms / 50u);
+    uint16_t period = BRIGHT_TUNE_MS;
+    uint16_t bucket = (uint16_t)(cycle_ms / period);
 
     if (bucket == bright_tune_bucket) {
         return;
@@ -261,12 +313,18 @@ static void apply_show(void)
     if (cycle_ms >= FLAME_ON_MS && cycle_ms < FLAME_OFF_MS) {
         uint16_t flame_ms = (uint16_t)(cycle_ms - FLAME_ON_MS);
         uint16_t bucket = (uint16_t)(flame_ms / 10u);
+        uint16_t scaled;
 
         if (bucket != flame_bucket) {
             flame_level = flame_duty(flame_ms);
             flame_bucket = bucket;
         }
-        duty = (uint8_t)((uint16_t)flame_level * (uint16_t)bright_scale / 255u);
+        /* 떨림(flame) × 포텐 밝기, 그다음 4V 피크(PWM_DUTY_MAX) */
+        scaled = (uint16_t)((uint16_t)flame_level * (uint16_t)bright_scale / 255u);
+        duty = (uint8_t)((scaled * (uint16_t)PWM_DUTY_MAX) / 255u);
+        if (duty > PWM_DUTY_MAX) {
+            duty = PWM_DUTY_MAX;
+        }
     } else {
         flame_bucket = 0xFFFFu;
     }
@@ -283,8 +341,13 @@ void main(void)
     pwm_init();
     delay_ms(BOOT_DELAY_MS);
     cycle_ms = 0;
+    flame_bucket = 0xFFFFu;
+    flame_level = 0u;
     bright_scale = 0u;
+    bright_raw_smooth = 0u;
+    bright_ema_seeded = 0u;
     bright_tune_bucket = 0xFFFFu;
+    dbg_bright_ch = BRIGHT_ADC_CH;
     update_brightness_scale();
     update_rest_limit();
     begin_cycle();
@@ -294,6 +357,7 @@ void main(void)
     for (;;) {
         delay_1ms();
         cycle_ms++;
+        dbg_sample_seq++;
         if (cycle_ms >= cycle_limit_ms) {
             while (cycle_ms >= cycle_limit_ms) {
                 cycle_ms -= cycle_limit_ms;

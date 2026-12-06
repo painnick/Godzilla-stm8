@@ -18,7 +18,7 @@ function U16($b, $o) {
     $b[$o] -bor ($b[$o + 1] -shl 8)
 }
 
-$ramNeed = (Get-SymAddr "dbg_bright_spread") + 2
+$ramNeed = (Get-SymAddr "dbg_bright_ch") + 2
 $ramPath = Join-Path $env:TEMP "stm8-bright-ram.bin"
 & $flash -c stlinkv2 -p stm8s103f3 -s ram -b $ramNeed -r $ramPath | Out-Null
 $ram = [System.IO.File]::ReadAllBytes($ramPath)
@@ -29,13 +29,20 @@ $adc = [System.IO.File]::ReadAllBytes($adcPath)
 
 $raw = U16 $ram (Get-SymAddr "dbg_bright_adc")
 $spread = U16 $ram (Get-SymAddr "dbg_bright_spread")
+$valid = $ram[(Get-SymAddr "dbg_bright_valid")]
+$fail = $ram[(Get-SymAddr "dbg_bright_fail")]
 $scale = $ram[(Get-SymAddr "dbg_bright_scale")]
 $v = [math]::Round($raw * 5.0 / 1023.0, 3)
-if ($raw -ge 950) {
-    $gammaScale = 255
+$clamp = 818  # 4V / 5V * 1023
+$full = 1023
+$floor = 40
+$rawC = if ($raw -gt $clamp) { $clamp } else { $raw }
+if ($rawC -le $floor) {
+    $linExpect = 0
+} elseif ($rawC -ge $full) {
+    $linExpect = 255
 } else {
-    $t = [math]::Min(1.0, $raw / 950.0)
-    $gammaScale = [int]([math]::Pow($t, 5) * 255)
+    $linExpect = [int](($rawC - $floor) * 255 / ($full - $floor))
 }
 
 $csr = $adc[0]
@@ -46,11 +53,11 @@ $drNow = (($drh -band 3) -shl 8) -bor $drl
 $ch = $csr -band 0x0F
 
 Write-Output "=== FW dbg (last 8-sample avg) ==="
-Write-Output "bright_adc=$raw (~${v}V) spread=$spread scale=$scale/255 (gamma5 expect~$gammaScale)"
+$ch = $ram[(Get-SymAddr "dbg_bright_ch")]
+Write-Output "bright_adc=$raw (~${v}V) clamped=$rawC valid=$valid fail=$fail spread=$spread scale=$scale/255 (expect~$linExpect) ch=$ch (2=PC4)"
 Write-Output ""
 Write-Output "=== ADC1 @ 0x5400 (MCU halted by SWIM) ==="
-Write-Output "CSR=0x$($csr.ToString('X2')) CH=$ch EOC=$([int](($csr -band 0x80) -ne 0)) CR1=0x$($cr1.ToString('X2'))"
+Write-Output "CSR=0x$($csr.ToString('X2')) CH=$($csr -band 0x0F) EOC=$([int](($csr -band 0x80) -ne 0)) CR1=0x$($cr1.ToString('X2'))"
 Write-Output "DR now=$drNow (~$([math]::Round($drNow * 5.0 / 1023.0, 3))V)"
 Write-Output ""
-Write-Output "중간(512)이면 gamma5≈8/255. raw=700→≈38, 850→≈99. 반+조금인데 scale>120이면 PC4 전압·배선 확인."
-Write-Output "실행 중 값은 SWIM이 멈춰서 휴식 구간에 1회만 읽는 것이 가장 가깝습니다."
+Write-Output "4V(818) 초과는 818로 고정 후 0..1023 선형. SWIM 스냅샷은 MCU halt 시점 값."
