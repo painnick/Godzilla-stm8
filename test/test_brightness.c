@@ -35,34 +35,22 @@ int main(void)
     expect_clamp(1023, 818);
 
 #if BRIGHT_ADC_INVERT
-    expect_scale(0, 255);
+    expect_scale(0, BRIGHT_SCALE_MAX);
 #else
     expect_scale(0, 0);
-    expect_scale(40, 0);
-    {
-        unsigned span = (unsigned)(BRIGHT_ADC_FULL - BRIGHT_ADC_FLOOR);
-        unsigned n818 = (unsigned)(BRIGHT_ADC_CLAMP_4V - BRIGHT_ADC_FLOOR);
-#if BRIGHT_ADC_TAPER_A
-        /* lin²/255: 818 → lin≈212 → ≈176 */
-        {
-            unsigned lin = (n818 * 255u) / span;
-            unsigned want818 = (lin * lin) / 255u;
-            expect_scale(818, want818);
-            expect_scale(1023, want818);
-        }
-#else
-        expect_scale(818, (n818 * 255u) / span);
-        expect_scale(1023, (n818 * 255u) / span);
-#endif
-    }
+    expect_scale(40, (unsigned)((40u * BRIGHT_SCALE_MAX) / BRIGHT_ADC_FULL));
+    expect_scale(818, BRIGHT_SCALE_MAX);
+    expect_scale(1023, BRIGHT_SCALE_MAX);
+    /* 409*254/818 = 127 */
+    expect_scale(409, 127);
 #endif
 
     if (failures) {
         printf("%d checks failed\n", failures);
         return 1;
     }
-    printf("brightness clamp/scale checks passed (clamp@%u taperA=%u)\n",
-           (unsigned)BRIGHT_ADC_CLAMP_4V,
-           (unsigned)BRIGHT_ADC_TAPER_A);
+    printf("brightness rules ok (adc 0..%u, scale 0..%u linear, no floor)\n",
+           (unsigned)BRIGHT_ADC_FULL,
+           (unsigned)BRIGHT_SCALE_MAX);
     return 0;
 }

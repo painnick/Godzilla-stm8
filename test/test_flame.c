@@ -16,12 +16,14 @@ static void expect_n(unsigned n, unsigned want)
 
 int main(void)
 {
-    expect_n(0, 189);
-    expect_n(1, 221);
-    expect_n(4, 225);
+    expect_n(0, 255);
+    expect_n(1, 255);
+    expect_n(4, 255);
     expect_n(10, 255);
-    expect_n(20, 148);
-    expect_n(28, 82);
+    expect_n(20, 255);
+    expect_n(28, 255);
+    expect_n(29, 255); /* hold < 300ms */
+    expect_n(30, 82);  /* 300ms부터 기존 떨림 */
     expect_n(40, 193);
     expect_n(80, 183);
     expect_n(150, 96);

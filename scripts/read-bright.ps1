@@ -34,15 +34,15 @@ $fail = $ram[(Get-SymAddr "dbg_bright_fail")]
 $scale = $ram[(Get-SymAddr "dbg_bright_scale")]
 $v = [math]::Round($raw * 5.0 / 1023.0, 3)
 $clamp = 818  # 4V / 5V * 1023
-$full = 1023
-$floor = 40
+$full = $clamp
+$maxOn = 254
 $rawC = if ($raw -gt $clamp) { $clamp } else { $raw }
-if ($rawC -le $floor) {
+if ($rawC -le 0) {
     $linExpect = 0
 } elseif ($rawC -ge $full) {
-    $linExpect = 255
+    $linExpect = $maxOn
 } else {
-    $linExpect = [int](($rawC - $floor) * 255 / ($full - $floor))
+    $linExpect = [int]($rawC * $maxOn / $full)
 }
 
 $csr = $adc[0]
@@ -60,4 +60,4 @@ Write-Output "=== ADC1 @ 0x5400 (MCU halted by SWIM) ==="
 Write-Output "CSR=0x$($csr.ToString('X2')) CH=$($csr -band 0x0F) EOC=$([int](($csr -band 0x80) -ne 0)) CR1=0x$($cr1.ToString('X2'))"
 Write-Output "DR now=$drNow (~$([math]::Round($drNow * 5.0 / 1023.0, 3))V)"
 Write-Output ""
-Write-Output "4V(818) 초과는 818로 고정 후 0..1023 선형. SWIM 스냅샷은 MCU halt 시점 값."
+Write-Output "ADC 0~818, scale=0~254(선형, 플로어 없음). SWIM 스냅샷은 MCU halt 시점 값."

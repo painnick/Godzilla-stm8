@@ -185,22 +185,12 @@ uint8_t brightness_scale_from_adc(uint16_t raw)
     }
 #endif
 
-    if (level <= BRIGHT_ADC_FLOOR) {
+    /* 0~FULL → 0~254 선형 (하한 플로어 없음) */
+    if (level == 0u) {
         return 0u;
     }
     if (level >= BRIGHT_ADC_FULL) {
-        return 255u;
+        return BRIGHT_SCALE_MAX;
     }
-    {
-        uint32_t span = (uint32_t)(BRIGHT_ADC_FULL - BRIGHT_ADC_FLOOR);
-        uint32_t n = (uint32_t)(level - BRIGHT_ADC_FLOOR);
-        uint8_t lin = (uint8_t)((n * 255u) / span);
-
-#if BRIGHT_ADC_TAPER_A
-        /* 이전 √의 반대: 선형²/255 — 저구간 어둡고 고구간에서 급상승 */
-        return (uint8_t)(((uint16_t)lin * (uint16_t)lin) / 255u);
-#else
-        return lin;
-#endif
-    }
+    return (uint8_t)(((uint32_t)level * (uint32_t)BRIGHT_SCALE_MAX) / (uint32_t)BRIGHT_ADC_FULL);
 }

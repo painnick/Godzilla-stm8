@@ -32,6 +32,15 @@
 #define TIM2_CCR1H (*(volatile uint8_t *)0x5311)
 #define TIM2_CCR1L (*(volatile uint8_t *)0x5312)
 
+/* TIM4 @ 0x5340: CR1,IER,SR,EGR,CNTR,PSCR,ARR (RM0016) */
+#define TIM4_CR1  (*(volatile uint8_t *)0x5340)
+#define TIM4_IER  (*(volatile uint8_t *)0x5341)
+#define TIM4_SR   (*(volatile uint8_t *)0x5342)
+#define TIM4_EGR  (*(volatile uint8_t *)0x5343)
+#define TIM4_CNTR (*(volatile uint8_t *)0x5344)
+#define TIM4_PSCR (*(volatile uint8_t *)0x5345)
+#define TIM4_ARR  (*(volatile uint8_t *)0x5346)
+
 #define IWDG_KR (*(volatile uint8_t *)0x50E0)
 #define IWDG_PR (*(volatile uint8_t *)0x50E1)
 #define IWDG_RLR (*(volatile uint8_t *)0x50E2)
@@ -45,8 +54,12 @@
 #define REST_ADC_SAMPLES  8u
 
 #define BOOT_DELAY_MS 3000u
-#define FLAME_ON_MS   10200u
-#define FLAME_OFF_MS  15400u
+/*
+ * busy-wait+ADC 드리프트로 FLAME_*만 밀면 늦게↔빠르게가 반복됨(failures #1,#2).
+ * 현행: 9.8~15.0에서 -0.4초 → 9.4~14.6.
+ */
+#define FLAME_ON_MS   9400u
+#define FLAME_OFF_MS  14600u
 #define HOLD_MS       22200u
 
 /* ARR=255 → 주기 256. 듀티/256 × 5V가 피크; 최대를 4V에 맞춤 → 255×4/5 */
@@ -84,6 +97,7 @@ static uint16_t bright_raw_live;
 static void clock_init(void)
 {
     CLK_CKDIVR = 0x00;
+    /* TIM2=bit5 (PWM). TIM4는 쇼 시계에서 제외(failures: UIF/IRQ로 LED 창 소실) */
     CLK_PCKENR1 |= (1u << 5) | (1u << 0);
     CLK_PCKENR2 |= (1u << 3); /* ADC1 */
 }
@@ -186,6 +200,11 @@ static void update_rest_limit(void)
 static void begin_cycle(void)
 {
     rest_tune_bucket = 0xFFFFu;
+    flame_bucket = 0xFFFFu;
+    /* JQ6500: HIGH→LOW 엣지로 재생. 사이클마다 확실히 뗄 엣지를 만든다 */
+    trigger_release();
+    delay_1ms();
+    delay_1ms();
 }
 
 static void tune_rest_from_pot(void)
@@ -199,7 +218,11 @@ static void tune_rest_from_pot(void)
     update_rest_limit();
 }
 
-/* 밝기 = PC4/AIN2. 선형(+선택 반전) + EMA 15:1. 고ADC 스냅으로 즉시 최대 되는 것 방지 */
+/*
+ * 밝기 = PC4/AIN2.
+ * 노이즈는 ADC 8샘플 평균으로만 잡고, scale는 즉시 반영.
+ * (예전 raw+scale 이중 EMA 15:1 @50ms 는 포텐 추종이 초 단위로 늦었음)
+ */
 static void update_brightness_scale(void)
 {
     uint16_t spread = 0u;
@@ -212,33 +235,21 @@ static void update_brightness_scale(void)
     dbg_bright_spread = spread;
     dbg_sample_seq++;
     (void)dbg_bright_fail;
+    (void)bright_ema_seeded;
 
     if (valid < BRIGHT_ADC_MIN_VALID) {
         return;
     }
 
-    /* 4V 초과분 버림 — PWM/스케일 입력을 4V ADC 카운트에 고정 */
     raw = brightness_adc_clamp_4v(raw);
+    bright_raw_smooth = raw;
+    bright_raw_live = raw;
+    bright_ema_seeded = 1u;
     dbg_bright_adc = raw;
 
-    if (bright_ema_seeded == 0u) {
-        /* 시드는 raw만 — bright_scale은 0에서 EMA로만 올라가게 (즉시 최대 금지) */
-        bright_raw_smooth = raw;
-        bright_ema_seeded = 1u;
-    } else {
-        bright_raw_smooth = (uint16_t)(((uint32_t)bright_raw_smooth * 15u + (uint32_t)raw) / 16u);
-    }
-    bright_raw_live = bright_raw_smooth;
-    dbg_bright_adc = bright_raw_smooth;
-
-    scale = brightness_scale_from_adc(bright_raw_smooth);
+    scale = brightness_scale_from_adc(raw);
     dbg_bright_scale = scale;
-
-    if (scale == 0u) {
-        bright_scale = 0u;
-        return;
-    }
-    bright_scale = (uint8_t)(((uint16_t)bright_scale * 15u + (uint16_t)scale) / 16u);
+    bright_scale = scale;
 }
 
 static void tune_brightness_from_adc(void)
@@ -266,7 +277,7 @@ static void pwm_init(void)
     TIM2_CR1 = 0x81;
 }
 
-/* decw + taken jrne is 3 cycles. 5333 * 3 / 16 MHz = 1.000 ms. */
+/* busy-wait 1ms — 부트·K1 엣지용. 쇼 시계는 TIM4만 사용 */
 static void delay_1ms(void)
 {
     __asm
@@ -339,7 +350,9 @@ void main(void)
     gpio_init();
     brightness_adc_init();
     pwm_init();
+    /* 부트 = busy-wait (failures: TIM4에 묶으면 무음) */
     delay_ms(BOOT_DELAY_MS);
+
     cycle_ms = 0;
     flame_bucket = 0xFFFFu;
     flame_level = 0u;
@@ -348,16 +361,26 @@ void main(void)
     bright_ema_seeded = 0u;
     bright_tune_bucket = 0xFFFFu;
     dbg_bright_ch = BRIGHT_ADC_CH;
-    update_brightness_scale();
-    update_rest_limit();
+    cycle_limit_ms = (uint32_t)ACTION_MS + (uint32_t)REST_MS_MIN;
+    dbg_cycle_limit_ms = cycle_limit_ms;
+
+    /*
+     * failures: K1은 타이머/ADC보다 먼저.
+     * 쇼 시계는 delay_1ms만 사용 — TIM4 IRQ/폴링은 UIF 이상 시 cycle이
+     * 255ms씩 뛰어 불꽃 창이 안 보여 LED가 “안 켜지는” 것처럼 보였음.
+     */
     begin_cycle();
     apply_show();
+
+    update_brightness_scale();
+    update_rest_limit();
     iwdg_init();
 
     for (;;) {
         delay_1ms();
         cycle_ms++;
         dbg_sample_seq++;
+
         if (cycle_ms >= cycle_limit_ms) {
             while (cycle_ms >= cycle_limit_ms) {
                 cycle_ms -= cycle_limit_ms;

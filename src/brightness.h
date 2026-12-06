@@ -4,28 +4,31 @@
 #include <stdint.h>
 
 #define BRIGHT_ADC_MAX        1023u
-/* 선형 스케일 분모: 풀스케일(5V). 4V 이상은 아래 CLAMP로 raw만 고정 */
-#define BRIGHT_ADC_FULL       1023u
 /* 4V @ Vref 5V → 1023×4/5. 이보다 큰 ADC raw는 이 값으로 고정 */
 #define BRIGHT_ADC_CLAMP_4V   818u
-/* 포텐 최소(GND 쪽) 노이즈·오프셋 — 이하면 밝기 0으로 취급 */
-#define BRIGHT_ADC_FLOOR      40u
+/* ADC 유효 상한(풀스케일) = 4V 클램프 */
+#define BRIGHT_ADC_FULL       BRIGHT_ADC_CLAMP_4V
+/* 예전 노이즈 플로어(40) 제거 — ADC 0부터 선형 */
+#define BRIGHT_ADC_FLOOR      0u
+/*
+ * 밝기 scale 룰 (선형):
+ *   ADC 0 → scale 0
+ *   ADC ∈ [0, FULL] → scale ∈ [0, BRIGHT_SCALE_MAX]  (0~254)
+ *   ADC ≥ FULL      → 254
+ */
+#define BRIGHT_SCALE_MAX      254u
+#define BRIGHT_SCALE_MIN_ON   0u
+#define BRIGHT_SCALE_MAX_ON   BRIGHT_SCALE_MAX
+#define BRIGHT_SCALE_SPAN     BRIGHT_SCALE_MAX /* 254 */
 #define BRIGHT_ADC_MIN_VALID  1u
-#define BRIGHT_TUNE_MS        50u
+/* 포텐 추종 주기. 예전 50ms+이중 EMA는 초 단위로 늦었음 */
+#define BRIGHT_TUNE_MS        20u
 /*
  * 1: ADC 높음 → 어두움 (와이퍼가 5V 쪽으로 돌아간 ‘최소’ 눈금인 보드)
  * 0: ADC 높음 → 밝음 (GND=꺼짐, 5V=최대 — 일반적인 분압)
  */
-/* PC4 실측 2.3V인데 1023이 나오던 동안 반전은 오진. 정상 분압이면 0 */
 #ifndef BRIGHT_ADC_INVERT
 #define BRIGHT_ADC_INVERT     0u
-#endif
-/*
- * 1: A커브 포텐용 — 선형 스케일을 제곱해 저구간을 압축(고구간이 더 민감)
- * 0: 선형 (B커브용)
- */
-#ifndef BRIGHT_ADC_TAPER_A
-#define BRIGHT_ADC_TAPER_A    1u
 #endif
 
 /* TSSOP20: 밝기 포텐 = PC4 = AIN2 = ch2 (핀 14). PD2=AIN3=ch3는 휴식용 */
