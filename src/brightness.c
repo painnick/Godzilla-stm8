@@ -173,6 +173,31 @@ uint16_t brightness_adc_clamp_4v(uint16_t raw)
     return raw;
 }
 
+/* floor(sqrt(x)), x ≤ 65025 → 결과 ≤ 255 */
+static uint8_t bright_isqrt_u32(uint32_t x)
+{
+    uint32_t op = x;
+    uint32_t res = 0u;
+    uint32_t one = 1uL << 14;
+
+    while (one > op) {
+        one >>= 2;
+    }
+    while (one != 0u) {
+        if (op >= res + one) {
+            op -= res + one;
+            res = (res >> 1) + one;
+        } else {
+            res >>= 1;
+        }
+        one >>= 2;
+    }
+    if (res > 255u) {
+        return 255u;
+    }
+    return (uint8_t)res;
+}
+
 uint8_t brightness_scale_from_adc(uint16_t raw)
 {
     uint16_t level = brightness_adc_clamp_4v(raw);
@@ -193,7 +218,13 @@ uint8_t brightness_scale_from_adc(uint16_t raw)
     }
     {
         uint32_t span = (uint32_t)(BRIGHT_ADC_FULL - BRIGHT_ADC_FLOOR);
+        uint32_t n = (uint32_t)(level - BRIGHT_ADC_FLOOR);
 
-        return (uint8_t)(((uint32_t)(level - BRIGHT_ADC_FLOOR) * 255u) / span);
+#if BRIGHT_ADC_TAPER_A
+        /* A커브 포텐: 저전압 구간에 회전이 몰림 → √로 펼쳐 체감 선형에 가깝게 */
+        return bright_isqrt_u32((n * 65025u) / span);
+#else
+        return (uint8_t)((n * 255u) / span);
+#endif
     }
 }

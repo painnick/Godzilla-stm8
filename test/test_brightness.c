@@ -39,15 +39,31 @@ int main(void)
 #else
     expect_scale(0, 0);
     expect_scale(40, 0);
-    /* clamp 후 FULL=1023 선형: 818 → 818*255/983 ≈ 212 (FLOOR=40) */
-    expect_scale(818, (unsigned)((818u - 40u) * 255u / (1023u - 40u)));
-    expect_scale(1023, (unsigned)((818u - 40u) * 255u / (1023u - 40u)));
+    {
+        unsigned span = (unsigned)(BRIGHT_ADC_FULL - BRIGHT_ADC_FLOOR);
+        unsigned n818 = (unsigned)(BRIGHT_ADC_CLAMP_4V - BRIGHT_ADC_FLOOR);
+#if BRIGHT_ADC_TAPER_A
+        /* √(n*65025/span): 818 → ≈226 */
+        unsigned want818 = 0;
+        unsigned sq = (n818 * 65025u) / span;
+        while ((want818 + 1u) * (want818 + 1u) <= sq) {
+            want818++;
+        }
+        expect_scale(818, want818);
+        expect_scale(1023, want818);
+#else
+        expect_scale(818, (n818 * 255u) / span);
+        expect_scale(1023, (n818 * 255u) / span);
+#endif
+    }
 #endif
 
     if (failures) {
         printf("%d checks failed\n", failures);
         return 1;
     }
-    printf("brightness clamp/scale checks passed (clamp@%u)\n", (unsigned)BRIGHT_ADC_CLAMP_4V);
+    printf("brightness clamp/scale checks passed (clamp@%u taperA=%u)\n",
+           (unsigned)BRIGHT_ADC_CLAMP_4V,
+           (unsigned)BRIGHT_ADC_TAPER_A);
     return 0;
 }

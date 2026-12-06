@@ -20,6 +20,13 @@
 #ifndef BRIGHT_ADC_INVERT
 #define BRIGHT_ADC_INVERT     0u
 #endif
+/*
+ * 1: A커브(로그) 포텐 보정 — ADC에 √를 씌워 회전 대비 밝기를 고르게
+ * 0: 선형 (B커브용)
+ */
+#ifndef BRIGHT_ADC_TAPER_A
+#define BRIGHT_ADC_TAPER_A    1u
+#endif
 
 /* TSSOP20: 밝기 포텐 = PC4 = AIN2 = ch2 (핀 14). PD2=AIN3=ch3는 휴식용 */
 #define BRIGHT_ADC_CH_PC4  2u
