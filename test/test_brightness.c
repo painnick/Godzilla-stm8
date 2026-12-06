@@ -43,14 +43,13 @@ int main(void)
         unsigned span = (unsigned)(BRIGHT_ADC_FULL - BRIGHT_ADC_FLOOR);
         unsigned n818 = (unsigned)(BRIGHT_ADC_CLAMP_4V - BRIGHT_ADC_FLOOR);
 #if BRIGHT_ADC_TAPER_A
-        /* √(n*65025/span): 818 → ≈226 */
-        unsigned want818 = 0;
-        unsigned sq = (n818 * 65025u) / span;
-        while ((want818 + 1u) * (want818 + 1u) <= sq) {
-            want818++;
+        /* lin²/255: 818 → lin≈212 → ≈176 */
+        {
+            unsigned lin = (n818 * 255u) / span;
+            unsigned want818 = (lin * lin) / 255u;
+            expect_scale(818, want818);
+            expect_scale(1023, want818);
         }
-        expect_scale(818, want818);
-        expect_scale(1023, want818);
 #else
         expect_scale(818, (n818 * 255u) / span);
         expect_scale(1023, (n818 * 255u) / span);

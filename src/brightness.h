@@ -21,7 +21,7 @@
 #define BRIGHT_ADC_INVERT     0u
 #endif
 /*
- * 1: A커브(로그) 포텐 보정 — ADC에 √를 씌워 회전 대비 밝기를 고르게
+ * 1: A커브 포텐용 — 선형 스케일을 제곱해 저구간을 압축(고구간이 더 민감)
  * 0: 선형 (B커브용)
  */
 #ifndef BRIGHT_ADC_TAPER_A
