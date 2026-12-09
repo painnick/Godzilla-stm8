@@ -54,6 +54,7 @@
 #define REST_ADC_SAMPLES  8u
 
 #define BOOT_DELAY_MS 3000u
+#define REST_TUNE_MS  500u /* 쉬는 동안 PD2 재읽기 주기 */
 /*
  * busy-wait+ADC 드리프트로 FLAME_*만 밀면 늦게↔빠르게가 반복됨(failures #1,#2).
  * 현행: 9.8~15.0에서 -0.4초 → 9.4~14.6.
@@ -67,6 +68,7 @@
 /* 22.3s + 60s는 65535ms를 넘는다. 16비트로 자르면 한계가 22.2초보다 작아져 K1이 계속 눌린 채라 다음 재생이 없다. */
 static uint32_t cycle_ms;
 static uint32_t cycle_limit_ms;
+static uint8_t rest_latched; /* 이번 사이클 쉼 구간에 들어 PD2를 읽기 시작함 */
 static uint16_t rest_tune_bucket;
 static uint16_t flame_bucket;
 static uint16_t bright_tune_bucket;
@@ -140,7 +142,7 @@ static void gpio_init(void)
     PD_CR2 |= PIN_PWM;
 }
 
-/* PD2/AIN3: 밝기와 동일 ADC 드라이버 + 4V 클램프 → 10~60초 */
+/* PD2/AIN3: 밝기와 동일 ADC + 4V 클램프 → 항상 10~60초 */
 static uint16_t rest_ms_from_pot(void)
 {
     uint32_t sum = 0u;
@@ -184,7 +186,13 @@ static uint16_t rest_ms_from_pot(void)
     dbg_adc_spread = (uint16_t)(dbg_adc_max - dbg_adc_min);
     dbg_sample_seq++;
 
-    rest_ms = rest_ms_from_adc_avg(rest_adc_scaled(raw));
+    rest_ms = rest_ms_from_adc_avg(raw);
+    if (rest_ms < REST_MS_MIN) {
+        rest_ms = REST_MS_MIN;
+    }
+    if (rest_ms > REST_MS_MAX) {
+        rest_ms = REST_MS_MAX;
+    }
     dbg_rest_ms = rest_ms;
     return rest_ms;
 }
@@ -197,25 +205,36 @@ static void update_rest_limit(void)
     dbg_cycle_limit_ms = cycle_limit_ms;
 }
 
+/* 쉼 구간: 진입 시 1회 + 이후 0.5초마다. 한도가 cycle_ms 이하면 곧 랩 */
+static void tune_rest_from_pot(void)
+{
+    uint16_t bucket;
+
+    if (cycle_ms < (uint32_t)ACTION_MS) {
+        return;
+    }
+
+    bucket = (uint16_t)(cycle_ms / (uint32_t)REST_TUNE_MS);
+    if ((rest_latched != 0u) && (bucket == rest_tune_bucket)) {
+        return;
+    }
+    rest_tune_bucket = bucket;
+    rest_latched = 1u;
+    update_rest_limit();
+}
+
 static void begin_cycle(void)
 {
+    rest_latched = 0u;
     rest_tune_bucket = 0xFFFFu;
     flame_bucket = 0xFFFFu;
+    /* 랩 전까지 상한 자리 표시; 실제 쉼은 ACTION_MS 이후 PD2로 확정 */
+    cycle_limit_ms = (uint32_t)ACTION_MS + (uint32_t)REST_MS_MAX;
+    dbg_cycle_limit_ms = cycle_limit_ms;
     /* JQ6500: HIGH→LOW 엣지로 재생. 사이클마다 확실히 뗄 엣지를 만든다 */
     trigger_release();
     delay_1ms();
     delay_1ms();
-}
-
-static void tune_rest_from_pot(void)
-{
-    uint16_t bucket = (uint16_t)(cycle_ms / 1000u);
-
-    if (bucket == rest_tune_bucket) {
-        return;
-    }
-    rest_tune_bucket = bucket;
-    update_rest_limit();
 }
 
 /*
@@ -361,9 +380,6 @@ void main(void)
     bright_ema_seeded = 0u;
     bright_tune_bucket = 0xFFFFu;
     dbg_bright_ch = BRIGHT_ADC_CH;
-    cycle_limit_ms = (uint32_t)ACTION_MS + (uint32_t)REST_MS_MIN;
-    dbg_cycle_limit_ms = cycle_limit_ms;
-
     /*
      * failures: K1은 타이머/ADC보다 먼저.
      * 쇼 시계는 delay_1ms만 사용 — TIM4 IRQ/폴링은 UIF 이상 시 cycle이
@@ -373,7 +389,6 @@ void main(void)
     apply_show();
 
     update_brightness_scale();
-    update_rest_limit();
     iwdg_init();
 
     for (;;) {
@@ -381,13 +396,14 @@ void main(void)
         cycle_ms++;
         dbg_sample_seq++;
 
+        /* 쉼 중 한도를 먼저 갱신 → 줄여서 이미 지났으면 아래에서 바로 시작 */
+        tune_rest_from_pot();
+
         if (cycle_ms >= cycle_limit_ms) {
             while (cycle_ms >= cycle_limit_ms) {
                 cycle_ms -= cycle_limit_ms;
             }
             begin_cycle();
-        } else {
-            tune_rest_from_pot();
         }
         apply_show();
         tune_brightness_from_adc();

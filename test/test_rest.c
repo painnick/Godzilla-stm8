@@ -5,38 +5,36 @@
 
 static int failures;
 
-static void expect_ms(uint16_t adc, uint16_t want_ms)
+static void expect_ms(uint16_t raw, uint16_t want_ms)
 {
-    uint16_t got = rest_ms_from_adc_avg(adc);
+    uint16_t got = rest_ms_from_adc_avg(raw);
 
     if (got != want_ms) {
-        printf("adc=%u -> %u ms, want %u ms\n", (unsigned)adc, (unsigned)got, (unsigned)want_ms);
+        printf("raw=%u -> %u ms, want %u ms\n", (unsigned)raw, (unsigned)got, (unsigned)want_ms);
         failures++;
     }
 }
 
 int main(void)
 {
-    expect_ms(0, 10000);
-    expect_ms(1023, 60000);
-    expect_ms(512, 35024);
-    expect_ms(430, 31016);
+    expect_ms(0, REST_MS_MIN);
+    expect_ms(REST_ADC_FULL, REST_MS_MAX);
+    expect_ms(1023, REST_MS_MAX); /* 클램프 전 raw여도 상한 */
+    expect_ms(409, (uint16_t)(REST_MS_MIN + ((uint32_t)409u * 50000u) / REST_ADC_FULL));
 
     {
-        unsigned v_mv = 2100u;
-        uint16_t raw = (uint16_t)((uint32_t)v_mv * REST_ADC_MAX / ADC_VREF_MV);
-        uint16_t ms = rest_ms_from_adc_avg(rest_adc_scaled(raw));
+        uint16_t raw21 = (uint16_t)((uint32_t)2100u * 1023u / ADC_VREF_MV);
+        uint16_t ms;
 
-        printf("2.1V -> raw=%u rest_ms=%u\n", (unsigned)raw, (unsigned)ms);
-
-        {
-            uint16_t r08 = (uint16_t)((uint32_t)800u * REST_ADC_MAX / ADC_VREF_MV);
-            uint16_t ms08 = rest_ms_from_adc_avg(r08);
-
-            printf("0.8V -> raw=%u rest_ms=%u (K1 up ~%u ms to replay)\n",
-                   (unsigned)r08,
-                   (unsigned)ms08,
-                   (unsigned)(ms08 + 100u));
+        if (raw21 > REST_ADC_FULL) {
+            raw21 = REST_ADC_FULL;
+        }
+        ms = rest_ms_from_adc_avg(raw21);
+        printf("2.1V -> raw=%u rest_ms=%u (in [%u,%u]?)\n",
+               (unsigned)raw21, (unsigned)ms,
+               (unsigned)REST_MS_MIN, (unsigned)REST_MS_MAX);
+        if (ms < REST_MS_MIN || ms > REST_MS_MAX) {
+            failures++;
         }
     }
 
