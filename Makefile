@@ -42,7 +42,7 @@ all: $(BUILD)/godzilla.ihx
 $(BUILD):
 	mkdir "$(BUILD)"
 
-$(BUILD)/main.rel: src/main.c src/flame.h | $(BUILD)
+$(BUILD)/main.rel: src/main.c src/flame.h src/brightness.h src/rest.h | $(BUILD)
 	"$(SDCC)" $(SDCCFLAGS) -c -o $@ src/main.c
 
 $(BUILD)/flame.rel: src/flame.c src/flame.h | $(BUILD)

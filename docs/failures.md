@@ -143,7 +143,7 @@
 - TIM4를 다시 쓸 경우: 맵 CR1,IER,SR,**EGR=0x5343**,CNTR=0x5344,PSCR,ARR / UIF=0 기입 클리어 / **dbg로 1ms당 +1 검증 후** 도입
 - 불꽃: 시작 `FLAME_PEAK_HOLD_MS`(300ms) 동안 duty=255 후 떨림
 - 진단: 무음 → K1/부트/엣지. 소리만·LED 없음 → **`cycle_ms` 미진행 또는 과속(창 소실)** / `bright_scale==0`
-- 현행 체감 창(상수, 드리프트 보정용): **`FLAME_ON=9400` ~ `FLAME_OFF=14600`** (변경 시 README·이 문서 동기화)
+- 현행 체감 창(상수, 드리프트 보정용): **`FLAME_ON=10900` ~ `FLAME_OFF=16700`** (K1/HOLD=22200) (변경 시 README·이 문서 동기화)
 
 ### 재발 방지
 - **결정·수정 전에 이 문서를 먼저 볼 것** (`.cursor/rules/check-failures.mdc`)
@@ -151,6 +151,20 @@
 - ADC 부하로 busy-wait 드리프트는 남음 — 맞추려면 검증된 틱만. **`FLAME_*`만 큰 폭으로 추격하지 말 것**
 - **K1을 무거운 초기화보다 앞에**
 - 관련: `src/main.c` (`delay_1ms`, `begin_cycle`, `main` 루프), `src/flame.c`
+
+---
+
+## 2026-12-10 — 배터리 저전압 정지 (PD3) — **제거됨**
+
+### 요약
+- PD3/AIN4 UVLO는 미터와 ADC raw가 맞지 않고(예: 미터 3.8V·raw≈304) 쇼·효과음을 막음
+- **펌웨어에서 PD3 배터리 제어·`battery.*`·right-align ADC 경로 삭제**. 핀 20은 미사용
+
+### 남긴 교훈 (재도입 시)
+- SDCC 삼항/`low=` → `.byte 0xc5`로 항상 통과 가능 → 분기+`shutdown`만
+- `&ok`를 A push 뒤에 두면 스택 밀림 → ok는 static
+- ST-Link **3.3V**가 VDD에 붙으면 Vref≠5V
+- 임계는 미터+EEPROM raw 동일 조건으로만
 
 ---
 
@@ -168,7 +182,7 @@
 
 ### 올바른 사실 / 수정
 - 클램프 raw **0~818 → 10~60초 선형**, 반환 전 재클램프
-- `ACTION_MS = 22200` (= HOLD / K1 해제)
+- `ACTION_MS = 22200` (= HOLD / K1 해제). LED는 `FLAME_*` 상수(현행 10.9~16.7초)
 - 쉼 진입 시 + **쉬는 동안 0.5초마다** PD2 재읽기. 새 `cycle_limit` ≤ `cycle_ms`이면 **즉시 다음 사이클**
 - 액션 중(`cycle_ms < ACTION_MS`)에는 PD2로 한도를 줄이지 않음 (조기 랩 방지)
 

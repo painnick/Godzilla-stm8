@@ -7,7 +7,7 @@
 #define REST_ADC_FULL  818u
 #define REST_MS_MIN    10000u
 #define REST_MS_MAX    60000u
-/* K1 유지(HOLD_MS)와 같아야 쉼 = cycle_limit - 액션이 포텐 값과 일치 */
+/* K1 해제(HOLD_MS)와 같아야 쉼 = cycle_limit - 액션이 포텐 값과 일치 */
 #define ACTION_MS      22200u
 #define POT_TOP_MV     4000u
 #define ADC_VREF_MV    5000u

@@ -56,7 +56,8 @@ static uint16_t adc_convert_channel(uint8_t ch, uint8_t *ok_out)
 
     ADC_CSR = (uint8_t)(ch & 0x0Fu);
     adc_spin_gap();
-    ADC_CR1 |= 0x01u; /* 이미 ADON이면 변환 시작 */
+    /* failures: ADON을 다시 써야 변환 시작. |= 로는 부족할 수 있음 → 전체 재기록 */
+    ADC_CR1 = ADC_CR1_POWER;
 
     while (spins != 0u) {
         if ((ADC_CSR & ADC_CSR_EOC) != 0u) {
@@ -104,6 +105,7 @@ void brightness_adc_init(void)
     ADC_CR2 = 0x08u;
 #endif
     ADC_CR3 = 0x00u;
+    /* AIN2(PC4), AIN3(PD2) 슈미트 오프 */
     ADC_TDRL = (uint8_t)((1u << 2) | (1u << 3));
     ADC_TDRH = 0x00u;
 

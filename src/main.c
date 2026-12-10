@@ -57,10 +57,10 @@
 #define REST_TUNE_MS  500u /* 쉬는 동안 PD2 재읽기 주기 */
 /*
  * busy-wait+ADC 드리프트로 FLAME_*만 밀면 늦게↔빠르게가 반복됨(failures #1,#2).
- * 현행: 9.8~15.0에서 -0.4초 → 9.4~14.6.
+ * LED: 10.9~17.7에서 OFF −1초 → 10.9~16.7. K1/사운드는 0~22.2 유지.
  */
-#define FLAME_ON_MS   9400u
-#define FLAME_OFF_MS  14600u
+#define FLAME_ON_MS   10900u
+#define FLAME_OFF_MS  16700u
 #define HOLD_MS       22200u
 
 /* ARR=255 → 주기 256. 듀티/256 × 5V가 피크; 최대를 4V에 맞춤 → 255×4/5 */
@@ -140,6 +140,12 @@ static void gpio_init(void)
     PD_DDR |= PIN_PWM;
     PD_CR1 |= PIN_PWM;
     PD_CR2 |= PIN_PWM;
+}
+
+static void pwm_set_duty(uint8_t duty)
+{
+    TIM2_CCR1H = 0;
+    TIM2_CCR1L = duty;
 }
 
 /* PD2/AIN3: 밝기와 동일 ADC + 4V 클램프 → 항상 10~60초 */
@@ -385,11 +391,12 @@ void main(void)
      * 쇼 시계는 delay_1ms만 사용 — TIM4 IRQ/폴링은 UIF 이상 시 cycle이
      * 255ms씩 뛰어 불꽃 창이 안 보여 LED가 “안 켜지는” 것처럼 보였음.
      */
+    iwdg_init();
+
     begin_cycle();
     apply_show();
 
     update_brightness_scale();
-    iwdg_init();
 
     for (;;) {
         delay_1ms();
