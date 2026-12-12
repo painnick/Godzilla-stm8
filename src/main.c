@@ -63,8 +63,8 @@
 #define FLAME_OFF_MS  16700u
 #define HOLD_MS       22200u
 
-/* ARR=255 → 주기 256. 듀티/256 × 5V가 피크; 최대를 4V에 맞춤 → 255×4/5 */
-#define PWM_DUTY_MAX  ((uint8_t)((255u * 4u) / 5u))
+/* ARR=255. 포텐·불꽃 피크에서 CCR=255(풀 듀티)까지 가게 상한=ARR */
+#define PWM_DUTY_MAX  255u
 /* 22.3s + 60s는 65535ms를 넘는다. 16비트로 자르면 한계가 22.2초보다 작아져 K1이 계속 눌린 채라 다음 재생이 없다. */
 static uint32_t cycle_ms;
 static uint32_t cycle_limit_ms;
@@ -266,7 +266,7 @@ static void update_brightness_scale(void)
         return;
     }
 
-    raw = brightness_adc_clamp_4v(raw);
+    /* 밝기는 4V 클램프 없이 raw 유지. ≥1000은 scale에서 최대 */
     bright_raw_smooth = raw;
     bright_raw_live = raw;
     bright_ema_seeded = 1u;
@@ -355,12 +355,9 @@ static void apply_show(void)
             flame_level = flame_duty(flame_ms);
             flame_bucket = bucket;
         }
-        /* 떨림(flame) × 포텐 밝기, 그다음 4V 피크(PWM_DUTY_MAX) */
+        /* 떨림 × 포텐. scale·flame 둘 다 255·PWM_DUTY_MAX=255면 duty=255 */
         scaled = (uint16_t)((uint16_t)flame_level * (uint16_t)bright_scale / 255u);
         duty = (uint8_t)((scaled * (uint16_t)PWM_DUTY_MAX) / 255u);
-        if (duty > PWM_DUTY_MAX) {
-            duty = PWM_DUTY_MAX;
-        }
     } else {
         flame_bucket = 0xFFFFu;
     }

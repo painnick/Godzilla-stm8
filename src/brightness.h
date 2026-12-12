@@ -4,22 +4,25 @@
 #include <stdint.h>
 
 #define BRIGHT_ADC_MAX        1023u
-/* 4V @ Vref 5V → 1023×4/5. 이보다 큰 ADC raw는 이 값으로 고정 */
+/* 휴식 포텐용: 4V @ Vref 5V → 1023×4/5 */
 #define BRIGHT_ADC_CLAMP_4V   818u
-/* ADC 유효 상한(풀스케일) = 4V 클램프 */
-#define BRIGHT_ADC_FULL       BRIGHT_ADC_CLAMP_4V
+/*
+ * 밝기 풀스케일: raw ≥ 1000 → scale 최대.
+ * (예전 818=4V 클램프는 휴식용으로만 유지)
+ */
+#define BRIGHT_ADC_FULL       1000u
 /* 예전 노이즈 플로어(40) 제거 — ADC 0부터 선형 */
 #define BRIGHT_ADC_FLOOR      0u
 /*
  * 밝기 scale 룰 (선형):
  *   ADC 0 → scale 0
- *   ADC ∈ [0, FULL] → scale ∈ [0, BRIGHT_SCALE_MAX]  (0~254)
- *   ADC ≥ FULL      → 254
+ *   ADC ∈ [0, FULL) → 선형
+ *   ADC > FULL(1000) → 255 (PWM 풀 듀티와 맞춤; 예전 254는 CCR이 241에서 멈춤)
  */
-#define BRIGHT_SCALE_MAX      254u
+#define BRIGHT_SCALE_MAX      255u
 #define BRIGHT_SCALE_MIN_ON   0u
 #define BRIGHT_SCALE_MAX_ON   BRIGHT_SCALE_MAX
-#define BRIGHT_SCALE_SPAN     BRIGHT_SCALE_MAX /* 254 */
+#define BRIGHT_SCALE_SPAN     BRIGHT_SCALE_MAX
 #define BRIGHT_ADC_MIN_VALID  1u
 /* 포텐 추종 주기. 예전 50ms+이중 EMA는 초 단위로 늦었음 */
 #define BRIGHT_TUNE_MS        20u

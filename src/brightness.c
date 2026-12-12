@@ -177,7 +177,12 @@ uint16_t brightness_adc_clamp_4v(uint16_t raw)
 
 uint8_t brightness_scale_from_adc(uint16_t raw)
 {
-    uint16_t level = brightness_adc_clamp_4v(raw);
+    uint16_t level = raw;
+
+    /* raw > 1000(FULL) → 최대. 4V(818) 클램프는 밝기에 쓰지 않음 */
+    if (level > BRIGHT_ADC_FULL) {
+        return BRIGHT_SCALE_MAX;
+    }
 
 #if BRIGHT_ADC_INVERT
     if (level >= BRIGHT_ADC_FULL) {
@@ -187,7 +192,7 @@ uint8_t brightness_scale_from_adc(uint16_t raw)
     }
 #endif
 
-    /* 0~FULL → 0~254 선형 (하한 플로어 없음) */
+    /* 0~FULL → 0~255 선형 (하한 플로어 없음). FULL 초과·도달도 최대 */
     if (level == 0u) {
         return 0u;
     }
